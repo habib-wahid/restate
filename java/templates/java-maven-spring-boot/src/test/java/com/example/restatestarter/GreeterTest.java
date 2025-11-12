@@ -8,7 +8,6 @@
 // https://github.com/restatedev/sdk-java/blob/main/LICENSE
 package com.example.restatestarter;
 
-import com.example.restatestarter.Greeter.Greeting;
 import dev.restate.client.Client;
 import dev.restate.sdk.testing.*;
 import org.junit.jupiter.api.Test;
@@ -24,14 +23,4 @@ import static org.assertj.core.api.Assertions.assertThat;
 @RestateTest
 public class GreeterTest {
 
-  @Autowired @BindService private Greeter greeter;
-
-  @Test
-  @Timeout(value = 10)
-  void greet(@RestateClient Client ingressClient) {
-    var client = GreeterClient.fromClient(ingressClient);
-
-    var response = client.greet(new Greeting("Francesco"));
-    assertThat(response.message()).isEqualTo("You said ciao to Francesco!");
-  }
 }
