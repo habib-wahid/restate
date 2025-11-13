@@ -94,6 +94,7 @@ public class SagaOrchestrator {
     public void orderConfirm(Context ctx, OrderConfirmationRequest orderConfirmationRequest) {
         // Resolve the awakeable to continue the payment flow
 
+        System.out.println("Order confirmed with result: " + orderConfirmationRequest.toString());
         OrderResult result = new OrderResult(orderConfirmationRequest.orderId().toString(), 1200.00);
         ctx.awakeableHandle(orderConfirmationRequest.orderAwakeId()).resolve(OrderResult.class, result);
     }
