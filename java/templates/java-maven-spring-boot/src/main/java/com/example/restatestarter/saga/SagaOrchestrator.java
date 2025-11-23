@@ -11,15 +11,20 @@ import com.example.restatestarter.request.PaymentRequest;
 import com.example.restatestarter.request.PaymentResult;
 import dev.restate.sdk.Context;
 import dev.restate.sdk.annotation.Handler;
+import dev.restate.sdk.common.TerminalException;
 import dev.restate.sdk.springboot.RestateService;
 import org.springframework.stereotype.Service;
 
-import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.UUID;
 
 @Service
 @RestateService
 public class SagaOrchestrator {
+
+    //todo : restate production deployment, how to use external db, can we use rabbitmq with xstate
 
     private final OrderServiceClient orderServiceClient;
     private final PaymentServiceClient paymentServiceClient;
@@ -32,8 +37,7 @@ public class SagaOrchestrator {
     @Handler
     public void startOrderProcessingSaga(Context ctx, OrderDetails request) {
 
-        boolean isOrderCreated = false;
-        boolean isPaymentProcessed = false;
+        List<Runnable> compensations = new ArrayList<>();
 
         try {
             String currentContextId = ctx.random().nextUUID().toString();
@@ -43,12 +47,24 @@ public class SagaOrchestrator {
             var orderConfirmation = ctx.awakeable(OrderResult.class);
 
             var orderRequest = new OrderRequest(UUID.randomUUID(), request.customerName(), orderConfirmation.id(), true);
+            var orderCancelRequest = new OrderRequest(UUID.randomUUID(), request.customerName(), orderConfirmation.id(), false);
 
-            isOrderCreated = true;
+            compensations.add(() -> ctx.run("Cancel Order", () -> orderServiceClient.cancel(orderCancelRequest)));
 
             ctx.run("Place Order", () -> orderServiceClient.order(request.customerName(), orderRequest));
 
-            OrderResult result = orderConfirmation.await(Duration.ofSeconds(60));
+            OrderResult result = orderConfirmation.await();
+
+           if (!result.isConfirmed()) {
+               Collections.reverse(compensations);
+
+               for (Runnable compensation : compensations) {
+                   compensation.run();
+               }
+
+               throw new TerminalException("Order not confirmed");
+           }
+
 
             System.out.println("Order confirmed with result: " + result.orderId());
 
@@ -58,33 +74,27 @@ public class SagaOrchestrator {
             var paymentConfirmation = ctx.awakeable(PaymentResult.class);
 
             var paymentRequest = new PaymentRequest(UUID.randomUUID(), request.totalPrice(), paymentConfirmation.id(), true);
+            var paymentCancelRequest = new PaymentRequest(UUID.randomUUID(), request.totalPrice(), paymentConfirmation.id(), false);
 
-            isPaymentProcessed = true;
+            compensations.add(() -> ctx.run("Cancel Payment", () -> paymentServiceClient.cancel(paymentCancelRequest)));
 
             ctx.run("Start payment", () -> paymentServiceClient.payment(paymentRequest));
 
-            PaymentResult paymentResult = paymentConfirmation.await(Duration.ofSeconds(60));
+            PaymentResult paymentResult = paymentConfirmation.await();
 
-            System.out.println("Payment confirmed with result: " + paymentResult.paymentId());
+            if (!paymentResult.isConfirmed()) {
+                Collections.reverse(compensations);
+
+                for (Runnable compensation : compensations) {
+                    compensation.run();
+                }
+
+                throw new TerminalException("Payment not confirmed");
+            }
 
 
-
-        } catch (Exception e) {
+        } catch (TerminalException e) {
             System.out.println("Error: " + e.getMessage());
-
-            if (isOrderCreated) {
-                var cancelOrderRequest = new OrderRequest(UUID.randomUUID(), request.customerName(),"Awake-Id", false);
-                ctx.run("Cancel Order", () -> orderServiceClient.cancel(cancelOrderRequest));
-            }
-
-            System.out.println("Order flow cancelled");
-
-            if (isPaymentProcessed) {
-                var reversePayment = new PaymentRequest(UUID.randomUUID(), request.totalPrice(), "Awake-Id", false);
-                ctx.run("Cancle payment ", () -> paymentServiceClient.cancel(reversePayment));
-            }
-
-            System.out.println("Payment flow cancelled");
         }
 
 
@@ -92,18 +102,16 @@ public class SagaOrchestrator {
 
     @Handler
     public void orderConfirm(Context ctx, OrderConfirmationRequest orderConfirmationRequest) {
-        // Resolve the awakeable to continue the payment flow
-
         System.out.println("Order confirmed with result: " + orderConfirmationRequest.toString());
-        OrderResult result = new OrderResult(orderConfirmationRequest.orderId().toString(), 1200.00);
+        OrderResult result = new OrderResult(orderConfirmationRequest.orderId().toString(), 1200.00, orderConfirmationRequest.isConfirmed());
         ctx.awakeableHandle(orderConfirmationRequest.orderAwakeId()).resolve(OrderResult.class, result);
     }
 
     @Handler
     public void paymentConfirm(Context ctx, PaymentConfirmationRequest paymentConfirmationRequest) {
         // Resolve the awakeable to continue the payment flow
-
-        PaymentResult result = new PaymentResult(paymentConfirmationRequest.paymentId(), 1200.00);
+        System.out.println("Payment confirmed with result: " + paymentConfirmationRequest.toString());
+        PaymentResult result = new PaymentResult(paymentConfirmationRequest.paymentId(), 1200.00, paymentConfirmationRequest.isConfirmed());
         ctx.awakeableHandle(paymentConfirmationRequest.orderAwakeId()).resolve(PaymentResult.class, result);
     }
 }

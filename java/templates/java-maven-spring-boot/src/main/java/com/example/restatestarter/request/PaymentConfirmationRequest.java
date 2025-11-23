@@ -4,5 +4,7 @@ import java.util.UUID;
 
 public record PaymentConfirmationRequest(
         String paymentId,
-        String orderAwakeId) {
+        String orderAwakeId,
+        boolean isConfirmed
+) {
 }
